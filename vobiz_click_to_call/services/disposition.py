@@ -57,6 +57,12 @@ def save_call_disposition(
 ) -> dict:
     doc = frappe.get_doc("Vobiz Call Log", call_log)
     assert_user_can_update_disposition(doc)
+    from vobiz_click_to_call.services.external_provider import external, dispatch
+    if external(doc):
+        replay = dispatch(doc, "disposition", payload=(disposition, notes, lead_status, sr_followup_status, follow_up_datetime, mark_dnd))
+        if replay:
+            return replay
+        doc = frappe.get_doc("Vobiz Call Log", call_log, for_update=True)
     if doc.get("ndr_encounter"):
         frappe.throw(_("Use Save NDR Outcome for this call; patient and encounter statuses are unchanged."))
 

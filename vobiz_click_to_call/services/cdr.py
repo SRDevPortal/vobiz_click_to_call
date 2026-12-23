@@ -40,6 +40,9 @@ def sync_call_log_cdr(call_log: str, ignore_permissions: bool = False, *, strict
     if not ignore_permissions and "System Manager" not in frappe.get_roles() and doc.user != frappe.session.user:
         frappe.throw(_("Not permitted."))
 
+    from vobiz_click_to_call.services.external_provider import external
+    if external(doc):
+        return {"status":"External", "call_log":call_log}
     if direct_customer_call(doc):
         if doc.status not in TERMINAL_STATUSES:
             return {"status": "Awaiting Call End", "call_log": doc.name}

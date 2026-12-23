@@ -211,7 +211,7 @@ def start_call(
     if not mapping:
         frappe.throw(_("No active Vobiz user mapping found for your user."))
     _lock_user_mapping(mapping["name"])
-    mapping = get_user_mapping(frappe.session.user)
+    mapping = frappe.db.get_value("Vobiz User Mapping", {"name":mapping["name"], "user":frappe.session.user, "enabled":1}, "*", as_dict=True, for_update=True)
     if not mapping:
         frappe.throw(_("No active Vobiz user mapping found for your user."))
     unavailable_reason = get_mapping_unavailable_reason(mapping)
@@ -436,6 +436,9 @@ def get_call_status(call_log: str, sync_provider: int | str = 1) -> dict[str, An
     if "System Manager" not in frappe.get_roles() and doc.user != frappe.session.user:
         frappe.throw(_("Not permitted."))
 
+    from vobiz_click_to_call.services.external_provider import external, dispatch
+    if external(doc):
+        return dispatch(doc, "status")
     normalize_existing(doc)
 
     if frappe.utils.cint(sync_provider):
@@ -564,6 +567,9 @@ def cancel_call(call_log: str) -> dict[str, Any]:
         frappe.throw(_("Login required."))
 
     doc = frappe.get_doc("Vobiz Call Log", call_log)
+    from vobiz_click_to_call.services.external_provider import external, dispatch
+    if external(doc):
+        return dispatch(doc, "cancel")
     log_vobiz_event("Cancel call requested", call_log=doc.name, payload={"user": frappe.session.user, "status": doc.status})
     if "System Manager" not in frappe.get_roles() and doc.user != frappe.session.user:
         frappe.throw(_("Not permitted."))
@@ -653,7 +659,7 @@ def set_my_availability(status: str) -> dict[str, Any]:
     if not mapping or not mapping.enabled:
         frappe.throw(_("No active Vobiz user mapping found."), frappe.PermissionError)
     current_call_log = mapping.get("current_call_log")
-    if current_call_log and is_active_call_log(current_call_log):
+    if current_call_log and is_active_call_log(current_call_log, locked=True):
         frappe.throw(_("You cannot change availability while a Vobiz call is active."))
 
     accept_calls = 1 if status == "Available" else 0
@@ -762,6 +768,7 @@ def get_user_mapping(user: str) -> dict[str, Any] | None:
             "name",
             "user",
             "agent_mobile",
+            "external_calls_only",
             "caller_id",
             "accept_calls",
             "availability_status",
@@ -855,6 +862,8 @@ def _split_mapping_values(value: str | None, first: str | None = None) -> list[s
 
 
 def get_mapping_unavailable_reason(mapping: dict[str, Any]) -> str:
+    if frappe.utils.cint(mapping.get("external_calls_only")):
+        return _("Vobiz calling is disabled for this agent.")
     current_call_log = mapping.get("current_call_log")
     if current_call_log and not is_active_call_log(current_call_log):
         from vobiz_click_to_call.services.mapping_recovery import enqueue_recovery
@@ -880,11 +889,11 @@ def get_mapping_unavailable_reason(mapping: dict[str, Any]) -> str:
     return ""
 
 
-def is_active_call_log(call_log: str | None) -> bool:
-    if not call_log or not frappe.db.exists("Vobiz Call Log", call_log):
+def is_active_call_log(call_log: str | None, *, locked=False) -> bool:
+    if not call_log:
         return False
 
-    row = frappe.db.get_value("Vobiz Call Log", call_log, ["status", "modified", "request_json"], as_dict=True)
+    row = frappe.db.get_value("Vobiz Call Log", call_log, ["status", "modified", "request_json"], as_dict=True, for_update=locked)
     if not row or row.status in TERMINAL_STATUSES:
         return False
     # Recovery must confirm the provider outcome; age alone must not allow a

@@ -87,6 +87,9 @@ def stream(call_log: str):
     doc = frappe.get_doc("Vobiz Call Log", call_log)
     if not _can_access_recording(doc):
         frappe.throw(_("Not permitted."))
+    from vobiz_click_to_call.services.external_provider import dispatch, external
+    if external(doc):
+        return dispatch(doc, "stream")
     if not doc.recording_url:
         frappe.throw(_("Recording URL is not available yet."))
     if not _is_allowed_recording_url(doc.recording_url):

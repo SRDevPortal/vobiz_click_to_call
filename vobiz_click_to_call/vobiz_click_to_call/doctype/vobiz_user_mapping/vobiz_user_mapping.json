@@ -8,6 +8,7 @@
  "field_order": [
   "user",
   "enabled",
+  "external_calls_only",
   "queue_source",
   "queue_source_picker",
   "agent_mobile",
@@ -61,6 +62,13 @@
    "label": "Enabled"
   },
   {
+   "default": "0",
+   "fieldname": "external_calls_only",
+   "fieldtype": "Check",
+   "label": "Disable Vobiz Calls for This Agent",
+   "description": "Blocks Vobiz calls even when Twilio is off. For Twilio-only access, allow Twilio separately, disable Browser Softphone, and clear Agent Mobile and Vobiz Number."
+  },
+  {
    "default": "CRM Lead",
    "description": "Selected console queues, one per line.",
    "fieldname": "queue_source",
@@ -77,7 +85,7 @@
    "in_list_view": 1,
    "label": "Agent Mobile",
    "options": "Phone",
-   "reqd": 1
+   "mandatory_depends_on": "eval:!doc.external_calls_only"
   },
   {
    "description": "Vobiz number assigned to this mapped user. Options are synced from Vobiz Settings > Caller IDs.",

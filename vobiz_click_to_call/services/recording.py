@@ -74,6 +74,9 @@ def start_recording_if_needed(call_log: str) -> None:
         return
 
     doc = frappe.get_doc("Vobiz Call Log", call_log)
+    from vobiz_click_to_call.services.external_provider import external
+    if external(doc):
+        return
     if uses_session_recording(doc):
         return
     if doc.recording_status in {"Starting", "Started", "Completed"} or doc.recording_id:

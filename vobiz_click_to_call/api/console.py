@@ -215,12 +215,12 @@ def mark_agent_activity_inactive(tab_id: str | None = None) -> dict[str, Any]:
                 "Vobiz User Mapping",
                 mapping_name,
                 ["availability_status", "current_call_log"],
-                as_dict=True,
+                as_dict=True, for_update=True,
             ) or {}
             active = False
             current_call_log = mapping.get("current_call_log")
-            if current_call_log and frappe.db.exists("Vobiz Call Log", current_call_log):
-                active = is_active_call_log(current_call_log)
+            if current_call_log:
+                active = is_active_call_log(current_call_log, locked=True)
             if (mapping.get("availability_status") or "Available") != "Away" and not active:
                 frappe.db.set_value(
                     "Vobiz User Mapping",
@@ -256,10 +256,10 @@ def mark_agent_console_offline(tab_id: str | None = None) -> dict[str, Any]:
     _set_attendance_state(user, False, _now_ist())
     mapping_name = frappe.db.get_value("Vobiz User Mapping", {"user": frappe.session.user, "enabled": 1}, "name")
     if mapping_name:
-        current_call_log = frappe.db.get_value("Vobiz User Mapping", mapping_name, "current_call_log")
+        current_call_log = frappe.db.get_value("Vobiz User Mapping", mapping_name, "current_call_log", for_update=True)
         active = False
-        if current_call_log and frappe.db.exists("Vobiz Call Log", current_call_log):
-            active = is_active_call_log(current_call_log)
+        if current_call_log:
+            active = is_active_call_log(current_call_log, locked=True)
         if not active:
             frappe.db.set_value(
                 "Vobiz User Mapping",
@@ -310,6 +310,7 @@ def get_agent_console_data(
     ) if allowed_sources and frappe.utils.cint(include_queue) else []
     return {
         "availability": get_call_capability(),
+        "external_calls_only": bool(frappe.utils.cint(agent.get("external_calls_only"))),
         "active_call": _active_call(),
         "queue": [number_privacy.project_reference(row) for row in queue[:limit]],
         "queue_pagination": {"has_more": len(queue) > limit},
@@ -355,10 +356,10 @@ def _mark_console_user_available(throttled: bool = False) -> None:
         "Vobiz User Mapping",
         mapping_name,
         ["availability_status", "accept_calls", "current_call_log"],
-        as_dict=True,
+        as_dict=True, for_update=True,
     )
     current_call_log = mapping.get("current_call_log")
-    if current_call_log and frappe.db.exists("Vobiz Call Log", current_call_log) and is_active_call_log(current_call_log):
+    if current_call_log and is_active_call_log(current_call_log, locked=True):
         return
     if mapping.get("availability_status") in {"Away", "Offline"}:
         return
@@ -3176,6 +3177,8 @@ def _agent_context() -> dict[str, Any]:
 
     meta = frappe.get_meta("Vobiz User Mapping")
     fields = ["name", "agent_mobile", "caller_id", "availability_status"]
+    if meta.has_field("external_calls_only"):
+        fields.append("external_calls_only")
     if meta.has_field("queue_source") and frappe.db.has_column("Vobiz User Mapping", "queue_source"):
         fields.append("queue_source")
     for fieldname in (
@@ -4060,9 +4063,13 @@ def _call_history(reference_doctype: str, reference_name: str, limit: int) -> li
         filters={"reference_doctype": reference_doctype, "reference_name": reference_name},
         fields=[
             "name",
+            "source_app",
             "status",
             "disposition",
             "duration",
+            "call_flow",
+            "answer_time",
+            "end_time",
             "billsec",
             "creation",
             "customer_number",
@@ -4083,6 +4090,10 @@ def _call_history(reference_doctype: str, reference_name: str, limit: int) -> li
         limit_page_length=limit,
     )
     for row in rows:
+        if row.get("source_app"):
+            labels = frappe.get_hooks("vobiz_provider_labels", {}).get(row.source_app, [])
+            if labels:
+                row["provider_label"] = labels[0]
         row["duration_label"] = _duration_label(_talk_seconds(row))
         row["recording_download_url"] = recording_proxy_url(row.name) if row.recording_url else ""
     return number_privacy.project_call_rows(rows)

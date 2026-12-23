@@ -72,6 +72,8 @@ def _recover_locked(mapping_name: str, call_log: str, *, terminal_only=False) ->
         context = {}
     if not isinstance(context, dict):
         context = {}
+    if context.get("external_provider"):
+        return False
     managed = context.get("source") == "vobiz_system_call"
     if call and call.status not in TERMINAL_STATUSES:
         if call.modified and frappe.utils.time_diff_in_seconds(frappe.utils.now(), call.modified) < 60:

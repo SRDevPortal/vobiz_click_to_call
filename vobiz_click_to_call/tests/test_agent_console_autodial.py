@@ -506,12 +506,12 @@ class TestAgentConsoleAutoDial(unittest.TestCase):
         self.assertIn("lead_status: leadStatus", save_source)
         self.assertIn("Select status.", save_source)
 
-    def test_ai_mode_hides_manual_disposition_prompt(self):
+    def test_ai_mode_hides_prompt_unless_provider_requires_manual_disposition(self):
         prompt_source = self.method_source("maybe_prompt_workdesk_disposition", "open_post_call_disposition_dialog")
         dialog_source = self.method_source("open_post_call_disposition_dialog", "save_disposition")
 
-        self.assertIn("if (this.state.ai_disposition_enabled) return", prompt_source)
-        self.assertIn("if (this.state.ai_disposition_enabled) {", dialog_source)
+        self.assertIn("if (this.state.ai_disposition_enabled && !call.manual_disposition) return", prompt_source)
+        self.assertIn("if (this.state.ai_disposition_enabled && !call.manual_disposition) {", dialog_source)
         self.assertIn("render_manual_disposition_visibility", self.source)
 
     def test_mapping_drives_lead_or_patient_queue(self):

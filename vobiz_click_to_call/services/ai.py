@@ -80,6 +80,9 @@ def classify_call_log(call_log: str) -> None:
 
     settings = get_settings()
     doc = frappe.get_doc("Vobiz Call Log", call_log)
+    from vobiz_click_to_call.services.external_provider import external
+    if external(doc):
+        return
     transcript = get_call_transcript(doc)
     if not settings.enable_ai_disposition or not transcript:
         return
@@ -217,6 +220,9 @@ Transcript:
 
 
 def on_vobiz_call_log_update(doc, method: str | None = None) -> None:
+    from vobiz_click_to_call.services.external_provider import external
+    if external(doc):
+        return
     try:
         sync_provider_update_to_click_to_call_log(doc)
         restore_mapping_for_terminal_call(doc)

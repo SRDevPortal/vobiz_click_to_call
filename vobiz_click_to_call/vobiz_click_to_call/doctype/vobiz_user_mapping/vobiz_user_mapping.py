@@ -85,7 +85,14 @@ class VobizUserMapping(Document):
         if self.enforce_working_hours and not (self.working_hours_start and self.working_hours_end):
             frappe.throw(_("Working Hours Start and End are required when working hours are enforced."))
 
-        if self.enabled and not self.agent_mobile:
+        if self.has_value_changed("external_calls_only") and (not self.is_new() or self.external_calls_only):
+            frappe.only_for("System Manager")
+            if self.current_call_log:
+                frappe.throw(_("End the active call before changing provider access."))
+        if self.external_calls_only:
+            if self.agent_mobile or self.caller_id or self.get("browser_softphone_enabled"):
+                frappe.throw(_("Clear Agent Mobile and Vobiz Number and disable Browser Softphone for external calls only."))
+        elif not self.agent_mobile:
             frappe.throw(_("Agent Mobile is required for an enabled Vobiz user mapping."))
 
     def on_update(self):
