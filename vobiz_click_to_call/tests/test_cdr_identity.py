@@ -155,7 +155,22 @@ class CDRIdentityTests(unittest.TestCase):
         self.assertEqual(self.doc.status, "Connected")
         self.doc.save.assert_not_called()
 
-    def test_recent_sync_reserves_capacity_for_backlog_and_bounds_batch_size(self):
+    @patch.object(frappe, "cache")
+    def test_scan_skips_overlap_and_releases_on_query_failure(self, cache):
+        lock = cache.return_value.lock.return_value
+        with patch.object(frappe, "get_all", side_effect=RuntimeError("scan")) as query:
+            lock.acquire.return_value = False
+            self.assertTrue(cdr.enqueue_recent_cdr_sync()["already_running"])
+            lock.acquire.assert_called_once_with(blocking=False)
+            query.assert_not_called()
+            lock.release.assert_not_called()
+            lock.acquire.return_value = True
+            with self.assertRaisesRegex(RuntimeError, "scan"):
+                cdr.enqueue_recent_cdr_sync()
+            lock.release.assert_called_once_with()
+
+    @patch.object(frappe, "cache")
+    def test_recent_sync_reserves_capacity_for_backlog_and_bounds_batch_size(self, cache):
         from datetime import datetime
         from vobiz_click_to_call.services import recovery_policy
         recent = [frappe._dict(name=f"new-{i}") for i in range(4)]
@@ -165,6 +180,7 @@ class CDRIdentityTests(unittest.TestCase):
                 patch.object(frappe.utils, "now_datetime", return_value=datetime(2026, 9, 16)), \
                 patch.object(recovery_policy, "due", side_effect=lambda name, purpose: name != "new-0"):
             result = cdr.enqueue_recent_cdr_sync(limit=8, batch_size=500)
+        cache.return_value.lock.return_value.release.assert_called_once_with()
         self.assertEqual(result["queued"], 8)
         batches = [call.kwargs["call_logs"] for call in enqueue.call_args_list]
         self.assertEqual([len(batch) for batch in batches], [5, 3])

@@ -97,6 +97,24 @@ def enqueue_recent_cdr_sync(limit: int = 100, batch_size: int = CDR_BATCH_SIZE) 
     limit = max(1, min(int(limit or 100), 200))
     batch_size = max(1, min(int(batch_size or CDR_BATCH_SIZE), CDR_BATCH_SIZE))
 
+    # Scope the scan to one scheduler per site. Batch workers retain their
+    # per-call retry policy and do not hold this lock during provider I/O.
+    cache = frappe.cache()
+    lock = cache.lock(cache.make_key("vobiz:cdr:scan"), timeout=7200)
+    if not lock.acquire(blocking=False):
+        return {"queued": 0, "already_running": True}
+    try:
+        return _queue_due_cdr_batches(limit, batch_size)
+    finally:
+        from redis.exceptions import LockNotOwnedError
+        try:
+            lock.release()
+        except LockNotOwnedError:
+            # A replacement worker may own the lease after expiry.
+            pass
+
+
+def _queue_due_cdr_batches(limit: int, batch_size: int) -> dict:
     from vobiz_click_to_call.services.recovery_policy import due
     filters = {"cdr_sync_status": ["in", ["", "Not Synced", "Not Found", "Failed"]],
                "status": ["in", TERMINAL_STATUSES],
@@ -108,7 +126,12 @@ def enqueue_recent_cdr_sync(limit: int = 100, batch_size: int = CDR_BATCH_SIZE) 
                             fields=["name"], order_by="creation desc", limit=max(1, limit // 2))
     backlog = frappe.get_all("Vobiz Call Log", filters=filters, or_filters=provider_ids,
                              fields=["name"], order_by="cdr_synced_at asc, creation asc", limit=limit)
-    names = list(dict.fromkeys(row.name for row in recent + backlog if due(row.name, "cdr")))[:limit]
+    names = []
+    for name in dict.fromkeys(row.name for row in recent + backlog):
+        if due(name, "cdr"):
+            names.append(name)
+            if len(names) == limit:
+                break
     for start in range(0, len(names), batch_size):
         batch = names[start : start + batch_size]
         batch_hash = hashlib.sha1("|".join(batch).encode()).hexdigest()[:16]
