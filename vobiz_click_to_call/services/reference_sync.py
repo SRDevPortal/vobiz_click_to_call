@@ -64,11 +64,14 @@ def _update_summaries(doc) -> None:
     # which would otherwise acknowledge an unsuccessful background update.
     from vobiz_ai.api.processing import _sync_linked_summaries
 
+    # Build the entire snapshot before the first write. Keep the original
+    # precedence: linked AI summaries override overlapping call metrics.
+    pending = {}
     for dt, name in _references(doc):
         if not frappe.db.exists(dt, name):
             continue
         if (dt, name) == (doc.reference_doctype, doc.reference_name):
-            update_reference_call_metrics(dt, name)
+            update_reference_call_metrics(dt, name, pending=pending.setdefault((dt, name), {}))
         link_field = {"CRM Lead": "crm_lead", "Patient": "patient"}.get(dt)
         if not link_field:
             continue
@@ -81,7 +84,17 @@ def _update_summaries(doc) -> None:
         # Update this target only; another linked target may have a newer call.
         summary.crm_lead = name if dt == "CRM Lead" else None
         summary.patient = name if dt == "Patient" else None
-        _sync_linked_summaries(summary)
+        _sync_linked_summaries(summary, pending=pending)
+
+    for (dt, name), values in sorted(pending.items()):
+        if not values:
+            continue
+        current = frappe.db.get_value(dt, name, list(values), as_dict=True)
+        if current is None:
+            continue
+        changed = {key: value for key, value in values.items() if current.get(key) != value}
+        if changed:
+            frappe.db.set_value(dt, name, changed, update_modified=False)
 
 
 def _acknowledge(call_log, token):

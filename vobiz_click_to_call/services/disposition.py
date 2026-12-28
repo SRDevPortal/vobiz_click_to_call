@@ -244,7 +244,7 @@ def upsert_follow_up_todo(call_log_doc, follow_up_datetime: str) -> str:
     return todo.name
 
 
-def update_reference_call_metrics(reference_doctype: str | None, reference_name: str | None) -> None:
+def update_reference_call_metrics(reference_doctype: str | None, reference_name: str | None, *, pending=None) -> None:
     if not reference_doctype or not reference_name or not frappe.db.exists(reference_doctype, reference_name):
         return
 
@@ -352,7 +352,10 @@ def update_reference_call_metrics(reference_doctype: str | None, reference_name:
         values["vobiz_next_follow_up"] = next_follow_up
 
     if values:
-        frappe.db.set_value(reference_doctype, reference_name, values, update_modified=False)
+        if pending is not None:
+            pending.update(values)
+        else:
+            frappe.db.set_value(reference_doctype, reference_name, values, update_modified=False)
 
 
 def call_next_action_label(call_log_doc) -> str:

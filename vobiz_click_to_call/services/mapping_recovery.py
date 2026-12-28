@@ -34,8 +34,13 @@ def recover_mapping(call_log: str, mapping_name: str | None = None) -> None:
                 "Vobiz User Mapping", filters={"current_call_log": call_log},
                 pluck="name", order_by="name asc",
             )
-            for name in names:
-                enqueue_recovery(call_log, name)
+            # The common single mapping is already in an isolated worker.
+            # Keep separate transactions for multiple mappings (lock order).
+            if len(names) == 1:
+                _recover_locked(names[0], call_log)
+            else:
+                for name in names:
+                    enqueue_recovery(call_log, name)
     except (frappe.QueryDeadlockError, frappe.QueryTimeoutError) as exc:
         raise frappe.RetryBackgroundJobError from exc
 

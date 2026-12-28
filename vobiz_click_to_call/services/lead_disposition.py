@@ -181,9 +181,10 @@ def sync_call_disposition_to_lead(call_log_doc, disposition: str, lead_status: s
         lead = frappe.get_doc(CRM_LEAD, call_log_doc.reference_name)
         if lead.meta.has_field("status"):
             values = {"status": lead_status}
-            frappe.db.set_value(CRM_LEAD, lead.name, values, update_modified=True)
-            lead.update(values)
-            lead.notify_update()
+            if lead.get("status") != lead_status:
+                frappe.db.set_value(CRM_LEAD, lead.name, values, update_modified=True)
+                lead.update(values)
+                lead.notify_update()
             return {
                 "synced": True,
                 "lead": lead.name,
@@ -214,7 +215,7 @@ def sync_call_disposition_to_lead(call_log_doc, disposition: str, lead_status: s
             else sr_disposition.get("sr_disposition_name")
         )
         values[disposition_field] = disposition_value
-    if values:
+    if any(lead.get(key) != value for key, value in values.items()):
         frappe.db.set_value(CRM_LEAD, lead.name, values, update_modified=True)
         lead.update(values)
         lead.notify_update()

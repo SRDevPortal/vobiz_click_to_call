@@ -144,6 +144,41 @@ class DatabaseConcurrencyTests(unittest.TestCase):
         self.assertEqual(status, "Completed")
         self.assertEqual(str(modified), "2026-09-11 10:00:00")
 
+    def test_inline_and_legacy_workers_share_current_history(self):
+        from vobiz_ai.vobiz_ai.doctype.vobiz_call_log.vobiz_call_log import VobizCallLog
+
+        barrier = threading.Barrier(8)
+
+        def write(n):
+            doc = frappe._dict(flags=frappe._dict(), raw_callbacks="[]")
+            self.adapter.sql("SELECT status FROM `tabVobiz Call Log` WHERE name='CALL'")
+            barrier.wait(timeout=5)
+            if n % 2:
+                append_callback("CALL", str(n), {"sequence": n})
+                return
+            # Model Frappe's locked before-save snapshot and document write.
+            previous = self.adapter.sql(
+                "SELECT raw_callbacks FROM `tabVobiz Call Log` WHERE name='CALL' FOR UPDATE", as_dict=True
+            )[0]
+            doc.get_doc_before_save = lambda: previous
+            doc.flags._vobiz_callback = (str(n), {"sequence": n, "body": "<Dial>"})
+            VobizCallLog.before_save(doc)
+            self.adapter.sql(
+                "UPDATE `tabVobiz Call Log` SET raw_callbacks=%s, raw_payload=%s WHERE name='CALL'",
+                (doc.raw_callbacks, doc.raw_payload),
+            )
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            jobs = [pool.submit(self.transaction, lambda n=n: write(n)) for n in range(8)]
+            for job in jobs:
+                job.result(timeout=15)
+        history, wrapped = self.fetch("SELECT raw_callbacks,raw_payload FROM `tabVobiz Call Log`")[0]
+        self.assertNotIn("<", wrapped)
+        rows = json.loads(history)
+        self.assertEqual(json.loads(wrapped)["callbacks"], rows)
+        self.assertEqual(sorted(r["payload"]["sequence"] for r in rows), list(range(8)))
+        self.assertEqual(sum(r["payload"].get("body") == "<Dial>" for r in rows), 4)
+
     def test_callback_holding_call_lock_cannot_deadlock_mapping_restore(self):
         callback_ready, mapping_locked = threading.Event(), threading.Event()
 

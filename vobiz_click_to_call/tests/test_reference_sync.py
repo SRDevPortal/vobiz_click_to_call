@@ -112,10 +112,28 @@ class ReferenceSyncTests(unittest.TestCase):
         metrics = self.mock(disposition, "update_reference_call_metrics", MagicMock())
         summaries = self.mock(processing, "_sync_linked_summaries", MagicMock())
         sync._update_summaries(self.doc)
-        metrics.assert_called_once_with("CRM Lead", "LEAD")
+        metrics.assert_called_once_with("CRM Lead", "LEAD", pending={})
         self.assertEqual(summaries.call_args.args[0].name, "NEW-CALL")
         self.assertIsNone(summaries.call_args.args[0].patient)
         self.assertEqual(get_all.call_args.kwargs["order_by"], "creation desc, name desc")
+
+    def test_summary_updates_are_merged_and_replays_skip_unchanged_values(self):
+        from vobiz_click_to_call.services import disposition
+        from vobiz_ai.api import processing
+
+        self.db.exists.return_value = True
+        self.mock(frappe, "get_all", MagicMock(return_value=["NEW"]))
+        self.mock(frappe, "get_doc", MagicMock(return_value=frappe._dict()))
+        self.mock(disposition, "update_reference_call_metrics",
+                  lambda dt, name, pending: pending.update(status="old", count=3))
+        self.mock(processing, "_sync_linked_summaries",
+                  lambda doc, pending: pending[("CRM Lead", "LEAD")].update(status="new"))
+        self.db.get_value.return_value = {"status": "previous", "count": 3}
+        sync._update_summaries(self.doc)
+        self.db.set_value.assert_called_once_with("CRM Lead", "LEAD", {"status": "new"}, update_modified=False)
+        self.db.get_value.return_value = {"status": "new", "count": 3}
+        sync._update_summaries(self.doc)
+        self.assertEqual(self.db.set_value.call_count, 1)
 
     def test_expected_contention_preserves_retry_without_repeated_tracebacks(self):
         self.mock(sync, "_update_summaries", MagicMock(side_effect=sync.LockError("contended")))

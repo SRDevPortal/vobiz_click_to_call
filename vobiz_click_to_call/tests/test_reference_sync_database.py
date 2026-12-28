@@ -70,6 +70,7 @@ class ReferenceSyncDatabaseTests(unittest.TestCase):
         self.mapping = frappe._dict(name="MAP",user="AGENT", current_call_log="CALL",
             availability_status="Busy",auto_available_after_call=1)
         db = MagicMock()
+        db.get_global.return_value = "[]"  # Disposable database has no installed apps.
         db.sql.side_effect = self.sql
         db.set_value.side_effect = self.set_value
         db.commit.side_effect = self.commit

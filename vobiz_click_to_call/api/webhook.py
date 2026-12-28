@@ -10,6 +10,7 @@ from vobiz_click_to_call.services.callback_limits import callback_rate_limit
 from werkzeug.wrappers import Response
 
 from vobiz_ai.api.call_log import sync_linked_summaries
+from vobiz_ai.api.utils import apply_recording_duration
 from vobiz_click_to_call.api.call import restore_mapping_after_call
 from vobiz_click_to_call.services.ai import enqueue_ai_disposition
 from vobiz_click_to_call.services.call_log_update import save_doc_latest, snapshot_doc
@@ -32,8 +33,7 @@ def answer(call_log: str | None = None, token: str | None = None):
     doc.status = "Agent Answered" if doc.call_flow == "Agent First" else "Customer Answered"
     if not doc.answer_time:
         doc.answer_time = frappe.utils.now()
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "answer", payload)
+    doc = _save_callback(doc, before, "answer", payload)
     frappe.db.commit()
 
     from vobiz_click_to_call.services.cancellation import cancellation_requested
@@ -69,8 +69,7 @@ def ring(call_log: str | None = None, token: str | None = None):
         doc.status = "Ringing"
     if not doc.start_time:
         doc.start_time = frappe.utils.now()
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "ring", payload)
+    doc = _save_callback(doc, before, "ring", payload)
     frappe.db.commit()
     return _plain_response("OK")
 
@@ -101,8 +100,7 @@ def dial_callback(call_log: str | None = None, token: str | None = None):
     if doc.status == "Connected" and not doc.answer_time:
         doc.answer_time = frappe.utils.now()
 
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "dial_callback", payload)
+    doc = _save_callback(doc, before, "dial_callback", payload)
     frappe.db.commit()
     if doc.status == "Connected":
         _start_recording_safely(doc.name)
@@ -142,8 +140,7 @@ def dial_action(call_log: str | None = None, token: str | None = None):
             if not doc.end_time:
                 doc.end_time = frappe.utils.now()
 
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "dial_action", payload)
+    doc = _save_callback(doc, before, "dial_action", payload)
     if doc.status in {"Completed", "Failed", "Busy", "No Answer", "Cancelled"}:
         request_reference_sync(doc.name)
         _enqueue_ai_if_ready(doc)
@@ -186,8 +183,7 @@ def hangup(call_log: str | None = None, token: str | None = None):
     if not doc.end_time:
         doc.end_time = frappe.utils.now()
 
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "hangup", payload)
+    doc = _save_callback(doc, before, "hangup", payload)
     restore_mapping_after_call(doc.name)
     request_reference_sync(doc.name)
     _enqueue_ai_if_ready(doc)
@@ -209,8 +205,7 @@ def fallback(call_log: str | None = None, token: str | None = None):
     doc.error_message = _first_value(payload, "error", "Error", "message", "Message") or "Vobiz fallback callback received."
     if not doc.end_time:
         doc.end_time = frappe.utils.now()
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "fallback", payload)
+    doc = _save_callback(doc, before, "fallback", payload)
     restore_mapping_after_call(doc.name)
     request_reference_sync(doc.name)
     _enqueue_ai_if_ready(doc)
@@ -230,7 +225,7 @@ def recording_callback(call_log: str | None = None, token: str | None = None):
     _apply_common_payload(doc, data)
     doc.recording_id = doc.recording_id or _first_value(data, "recording_id", "RecordingID", "id")
     doc.recording_url = _first_value(data, "record_url", "RecordUrl", "RecordingUrl", "RecordFile", "url") or doc.recording_url
-    doc.recording_duration = _recording_duration_seconds(data)
+    apply_recording_duration(doc, data, allow_duration=True)
     doc.recording_started_at = doc.recording_started_at or _timestamp_or_now(
         _first_value(data, "recording_start_ms", "RecordingStartMs")
     )
@@ -239,8 +234,7 @@ def recording_callback(call_log: str | None = None, token: str | None = None):
     )
     doc.recording_status = "Completed"
     doc.recording_response_json = _json_dumps(data)
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "recording_callback", payload)
+    doc = _save_callback(doc, before, "recording_callback", payload)
     frappe.db.commit()
     return _plain_response("OK")
 
@@ -290,13 +284,13 @@ def _apply_transcription_payload(doc, data: dict, original_payload: dict | None 
     elif transcript:
         doc.transcript_status = "Completed"
         doc.transcript_text = transcript
+        doc.transcript_error = None
         doc.ai_disposition_status = "Queued" if get_settings().enable_ai_disposition else "Not Requested"
     else:
         doc.transcript_status = "Failed"
         doc.transcript_error = "Vobiz transcription callback did not include transcript text."
 
-    doc = save_doc_latest(doc, before)
-    _append_callback_if_enabled(doc.name, "transcription_callback", original_payload or data)
+    doc = _save_callback(doc, before, "transcription_callback", original_payload or data)
     frappe.db.commit()
 
     if doc.transcript_status == "Completed":
@@ -495,6 +489,26 @@ def _raw_response(content: str, content_type: str, filename: str):
     frappe.local.response["display_content_as"] = "inline"
 
 
+def _save_callback(doc, before, event, payload):
+    """Record the event in the existing locked save whenever the controller supports it."""
+    try:
+        enabled = get_settings().store_raw_payloads
+        if enabled:
+            doc.flags._vobiz_callback = (event, _bounded_payload(payload))
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "Vobiz callback preparation failed")
+        enabled = False
+    try:
+        saved = save_doc_latest(doc, before)
+    finally:
+        pending = doc.flags.pop("_vobiz_callback", None) if enabled else None
+    # Older controllers or a timestamp retry on a replacement document may
+    # not consume the flag. Preserve the original post-commit logging path.
+    if pending is not None:
+        _append_callback_if_enabled(saved.name, event, payload)
+    return saved
+
+
 def _append_callback_if_enabled(call_log: str, event: str, payload: dict) -> None:
     try:
         if not get_settings().store_raw_payloads:
@@ -572,17 +586,6 @@ def _bounded_payload(payload: dict, max_chars: int = 64 * 1024) -> dict:
         "original_size": len(encoded),
         "payload_preview": encoded[:max_chars],
     }
-
-
-def _recording_duration_seconds(payload: dict) -> int:
-    milliseconds = _first_value(payload, "recording_duration_ms", "RecordingDurationMs")
-    if milliseconds not in (None, ""):
-        return round(_safe_float(milliseconds) / 1000)
-
-    seconds = _safe_int(_first_value(payload, "recording_duration", "RecordingDuration", "duration"))
-    if seconds > 3600:
-        return round(seconds / 1000)
-    return seconds
 
 
 def _timestamp_or_now(value):
