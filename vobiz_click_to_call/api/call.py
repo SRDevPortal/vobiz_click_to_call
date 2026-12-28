@@ -654,10 +654,12 @@ def set_my_availability(status: str) -> dict[str, Any]:
 
     _lock_user_mapping(mapping["name"])
     mapping = frappe.db.get_value("Vobiz User Mapping", mapping["name"],
-        ["name", "user", "enabled", "availability_status", "current_call_log", "last_status_at"],
+        ["name", "user", "enabled", "availability_status", "current_call_log", "external_call_reservation", "last_status_at"],
         as_dict=True, for_update=True)
     if not mapping or not mapping.enabled:
         frappe.throw(_("No active Vobiz user mapping found."), frappe.PermissionError)
+    if status == "Available" and mapping.get("external_call_reservation"):
+        frappe.throw(_("Finish the active call before becoming available."))
     current_call_log = mapping.get("current_call_log")
     if current_call_log and is_active_call_log(current_call_log, locked=True):
         frappe.throw(_("You cannot change availability while a Vobiz call is active."))
@@ -774,6 +776,7 @@ def get_user_mapping(user: str) -> dict[str, Any] | None:
             "availability_status",
             "auto_available_after_call",
             "current_call_log",
+            "external_call_reservation",
             "enforce_working_hours",
             "working_hours_start",
             "working_hours_end",
@@ -862,6 +865,8 @@ def _split_mapping_values(value: str | None, first: str | None = None) -> list[s
 
 
 def get_mapping_unavailable_reason(mapping: dict[str, Any]) -> str:
+    if mapping.get("external_call_reservation"):
+        return _("Finish the external call first.")
     if frappe.utils.cint(mapping.get("external_calls_only")):
         return _("Vobiz calling is disabled for this agent.")
     current_call_log = mapping.get("current_call_log")

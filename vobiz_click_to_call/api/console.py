@@ -355,9 +355,12 @@ def _mark_console_user_available(throttled: bool = False) -> None:
     mapping = frappe.db.get_value(
         "Vobiz User Mapping",
         mapping_name,
-        ["availability_status", "accept_calls", "current_call_log"],
+        ["availability_status", "accept_calls", "current_call_log", "external_call_reservation"],
         as_dict=True, for_update=True,
     )
+    # Read ownership from the locked row, never an older transaction snapshot.
+    if mapping.get("external_call_reservation"):
+        return
     current_call_log = mapping.get("current_call_log")
     if current_call_log and is_active_call_log(current_call_log, locked=True):
         return

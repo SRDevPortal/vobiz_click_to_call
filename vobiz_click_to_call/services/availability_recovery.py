@@ -76,7 +76,7 @@ def connection_marker(mapping):
 def restore_browser_availability(mapping):
     """Called only after an owning, registered browser heartbeat, under its lock."""
     marker = connection_marker(mapping)
-    if (not marker or mapping.get("current_call_log")
+    if (not marker or mapping.get("current_call_log") or mapping.get("external_call_reservation")
             or not frappe.utils.cint(mapping.get("enabled"))
             or not frappe.utils.cint(mapping.get("browser_softphone_enabled"))
             or not frappe.utils.cint(mapping.get("auto_available_after_call"))):

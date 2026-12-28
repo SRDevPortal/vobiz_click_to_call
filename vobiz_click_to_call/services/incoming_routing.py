@@ -148,6 +148,7 @@ def reserve_agent(user, call_log):
            SET availability_status='Busy', accept_calls=0, current_call_log=%s,
                last_status_at=%s, modified=%s
            WHERE user=%s AND enabled=1
+             AND IFNULL(external_call_reservation, '')=''
              AND (current_call_log=%s OR
                   (IFNULL(current_call_log, '')='' AND accept_calls=1
                    AND COALESCE(NULLIF(availability_status, ''), 'Available')='Available'))""",

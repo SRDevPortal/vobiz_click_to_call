@@ -15,6 +15,10 @@ STALE_STARTUP_CALL_SECONDS = 10 * 60
 
 class VobizUserMapping(Document):
     def validate(self):
+        previous = self.get_doc_before_save()
+        self.external_call_reservation = previous.get("external_call_reservation") if previous else None
+        if self.external_call_reservation and self.has_value_changed("user"):
+            frappe.throw(_("End the external call before reassigning this mapping."))
         settings = get_settings()
         default_country_code = settings.default_country_code or "+91"
         self.agent_mobile = normalize_phone_number(self.agent_mobile, default_country_code=default_country_code)
@@ -87,7 +91,7 @@ class VobizUserMapping(Document):
 
         if self.has_value_changed("external_calls_only") and (not self.is_new() or self.external_calls_only):
             frappe.only_for("System Manager")
-            if self.current_call_log:
+            if self.current_call_log or self.external_call_reservation:
                 frappe.throw(_("End the active call before changing provider access."))
         if self.external_calls_only:
             if self.agent_mobile or self.caller_id or self.get("browser_softphone_enabled"):
@@ -109,6 +113,11 @@ class VobizUserMapping(Document):
         self.queue_source = "\n".join(sources)
 
     def _reconcile_current_call_state(self) -> None:
+        if self.get("external_call_reservation"):
+            if self.availability_status not in {"Offline", "Away"}:
+                self.availability_status = "Busy"
+            self.accept_calls = 0
+            return
         if not self.current_call_log:
             return
 

@@ -36,6 +36,7 @@ class IncomingReservationDatabaseTests(unittest.TestCase):
             c.execute(f"""CREATE TABLE {cls.table} (
                 user VARCHAR(140) PRIMARY KEY, enabled INT, accept_calls INT,
                 availability_status VARCHAR(40), current_call_log VARCHAR(140),
+                external_call_reservation VARCHAR(140),
                 last_status_at DATETIME(6), modified DATETIME(6)) ENGINE=InnoDB""")
 
     @classmethod
@@ -87,6 +88,13 @@ class IncomingReservationDatabaseTests(unittest.TestCase):
             return exc.args[0]
         finally:
             self.local.connection.close()
+
+    def test_external_reservation_overrides_stale_available_status(self):
+        with self.admin.cursor() as cursor:
+            cursor.execute(f"UPDATE {self.table} SET external_call_reservation='active' WHERE user='agent-0'")
+        self.admin.commit()
+        self.assertEqual(self.claim("agent-0", "CALL"), "contended")
+        self.assertEqual(self.claim("agent-1", "OTHER"), "reserved")
 
     def test_twenty_simultaneous_agents_can_reserve_independently(self):
         barrier = threading.Barrier(20)

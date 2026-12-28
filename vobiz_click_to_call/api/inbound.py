@@ -225,6 +225,14 @@ def dial_action(call_log: str | None = None, token: str | None = None):
     failed = _dial_failed(status) or _dial_completed_without_bridge(payload, doc.status)
     if failed:
         next_target = _next_inbound_fallback(doc)
+        if next_target.get("agent_mobile") and next_target.get("is_mapped_agent"):
+            # Selection may predate an external call. Reserve before returning Dial XML.
+            from vobiz_click_to_call.services.incoming_routing import RouteContended, reserve_agent
+
+            try:
+                reserve_agent(next_target["user"], doc.name)
+            except RouteContended:
+                next_target = {}
         if next_target.get("agent_mobile"):
             settings = get_settings()
             restore_mapping_after_call(doc.name)
@@ -235,8 +243,6 @@ def dial_action(call_log: str | None = None, token: str | None = None):
             doc.error_message = next_target.get("message") or "Mapped agent did not answer; routing to fallback agent."
             _mark_route_attempted(doc, doc.user)
             doc = save_doc_latest(doc, before)
-            if next_target.get("is_mapped_agent"):
-                _mark_mapping_busy(doc.user, doc.name)
             frappe.db.commit()
             return _xml_response(_dial_agent_xml(doc, next_target["agent_mobile"], settings))
 
@@ -1075,6 +1081,7 @@ def patient_route_mappings(patient) -> list[dict[str, Any]]:
             "availability_status",
             "accept_calls",
             "current_call_log",
+            "external_call_reservation",
             "queue_source",
             "fallback_user",
             "fallback_users",
@@ -1799,7 +1806,7 @@ def _mark_mapping_busy(user: str | None, call_log: str) -> None:
         from vobiz_click_to_call.services.incoming_routing import reserve_agent
         reserve_agent(user, call_log)
         return
-    # Existing DialAction fallback handling remains outside initial routing.
+    # Compatibility path for callers outside the initial routing transaction.
     mapping_name = frappe.db.get_value("Vobiz User Mapping", {"user": user, "enabled": 1}, "name")
     if mapping_name:
         frappe.db.set_value("Vobiz User Mapping", mapping_name, {

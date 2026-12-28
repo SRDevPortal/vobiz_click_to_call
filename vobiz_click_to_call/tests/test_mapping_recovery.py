@@ -89,6 +89,20 @@ class MappingRecoveryTests(unittest.TestCase):
         self.assertEqual(result["availability_status"], "Available")
         self.assertEqual(result["current_call_log"], "")
 
+    def test_external_reservation_survives_heartbeat_without_provider(self):
+        from vobiz_click_to_call.api import console
+
+        locked = frappe._dict(availability_status="Busy", accept_calls=0,
+                              current_call_log=None, external_call_reservation="active")
+        self.db.get_value.side_effect = ["MAP", locked]
+        with patch.object(frappe, "get_attr", side_effect=RuntimeError("offline")) as provider:
+            console._mark_console_user_available()
+        self.assertTrue(self.db.get_value.call_args.kwargs["for_update"])
+        self.assertIn("external_call_reservation", self.db.get_value.call_args.args[2])
+        self.db.set_value.assert_not_called()
+        provider.assert_not_called()
+        self.assertTrue(call.get_mapping_unavailable_reason(locked))
+
     def test_busy_event_is_private_and_after_commit(self):
         self.db.get_value.return_value = "AGENT"
         call.mark_mapping_busy("MAP", "CALL")

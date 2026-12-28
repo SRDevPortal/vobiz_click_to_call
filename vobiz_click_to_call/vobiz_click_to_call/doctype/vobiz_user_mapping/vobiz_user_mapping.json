@@ -28,6 +28,7 @@
   "availability_status",
   "auto_available_after_call",
   "current_call_log",
+  "external_call_reservation",
   "last_status_at",
   "working_hours_section",
   "enforce_working_hours",
@@ -203,6 +204,14 @@
    "fieldname": "auto_available_after_call",
    "fieldtype": "Check",
    "label": "Auto Available After Call"
+  },
+  {
+   "fieldname": "external_call_reservation",
+   "fieldtype": "Data",
+   "label": "External Call Reservation",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
   },
   {
    "fieldname": "current_call_log",
