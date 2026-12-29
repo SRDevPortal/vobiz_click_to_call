@@ -41,6 +41,28 @@ class InlineCallbackTests(TestCase):
         self.assertFalse(doc.flags)
         self.enqueue.assert_not_called()
 
+    def test_timestamp_retry_appends_once_to_locked_replacement(self):
+        from vobiz_click_to_call.services.call_log_update import save_doc_latest
+
+        stale, latest = document(), document()
+        stale.doctype = "Vobiz Call Log"
+        stale.status = "Ringing"
+        latest.status = "Completed"
+        latest.set = lambda field, value: latest.update({field: value})
+        def conflict(**kwargs):
+            raise frappe.TimestampMismatchError
+        stale.save = conflict
+        latest.save = lambda **kwargs: VobizCallLog.before_save(latest)
+        self.save_doc_latest.side_effect = save_doc_latest
+        with patch.object(frappe, "get_doc", return_value=latest) as load:
+            saved = webhook._save_callback(stale, {"status": "Queued"}, "ring", {"id": 1})
+        load.assert_called_once_with("Vobiz Call Log", "CALL", for_update=True)
+        self.assertEqual(saved.status, "Completed")
+        self.assertEqual([r["event"] for r in json.loads(saved.raw_callbacks)], ["previous", "ring"])
+        self.assertFalse(stale.flags)
+        self.assertFalse(latest.flags)
+        self.enqueue.assert_not_called()
+
     def test_unconsumed_flag_falls_back_after_commit(self):
         doc = document()
         latest = document()

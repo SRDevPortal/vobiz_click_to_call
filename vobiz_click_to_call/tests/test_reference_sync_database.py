@@ -2,6 +2,7 @@
 from contextlib import ExitStack, nullcontext
 from datetime import datetime
 import os
+import time
 import unittest
 import uuid
 from unittest.mock import MagicMock, patch
@@ -73,6 +74,7 @@ class ReferenceSyncDatabaseTests(unittest.TestCase):
         db.get_global.return_value = "[]"  # Disposable database has no installed apps.
         db.sql.side_effect = self.sql
         db.set_value.side_effect = self.set_value
+        db.get_value.side_effect = self.get_value
         db.commit.side_effect = self.commit
         db.rollback.side_effect = self.connection.rollback
         db.after_commit.add.side_effect = self.callbacks.append
@@ -112,6 +114,24 @@ class ReferenceSyncDatabaseTests(unittest.TestCase):
             c.execute(f"SELECT * FROM {self.tables['tab' + dt]} WHERE name=%s", (name,))
             return frappe._dict(dict(self.row) | c.fetchone())
 
+    def get_value(self, dt, name, fields, **options):
+        if dt == "Vobiz Call Log":
+            return self.get_doc(dt, name)
+        self.assertEqual(dt, "CRM Lead")
+        self.assertEqual(fields, ["vobiz_last_call_status"])
+        suffix = ""
+        if options.get("for_update"):
+            self.assertIs(options["wait"], False)
+            suffix = " FOR UPDATE NOWAIT"
+        try:
+            value = self.sql(f"SELECT vobiz_last_call_status FROM {self.tables['tabCRM Lead']} "
+                             f"WHERE name=%s{suffix}", (name,))
+        except pymysql.OperationalError as exc:
+            if exc.args[0] == 1205:
+                raise frappe.QueryTimeoutError from exc
+            raise
+        return {"vobiz_last_call_status": value[0][0]}
+
     def lock_lead(self):
         with self.blocker.cursor() as c:
             c.execute(f"SELECT name FROM {self.tables['tabCRM Lead']} WHERE name='LEAD' FOR UPDATE")
@@ -134,11 +154,13 @@ class ReferenceSyncDatabaseTests(unittest.TestCase):
             self.assertEqual(c.fetchone(), ("", "Available"))
         self.admin.rollback()
         self.assertTrue(frappe.publish_realtime.call_args.kwargs["after_commit"])
-        def update(doc):
-            self.sql(f"UPDATE {self.tables['tabCRM Lead']} SET vobiz_last_call_status='Completed' WHERE name='LEAD'")
-        self.mock(sync, "_update_summaries", update)
-        # Real 5-second InnoDB timeout, isolated to worker transaction.
+        from vobiz_click_to_call.services import disposition
+        self.mock(disposition, "update_reference_call_metrics",
+                  lambda dt, name, pending: pending.update(vobiz_last_call_status="Completed"))
+        self.mock(frappe, "get_all", MagicMock(return_value=[]))
+        started = time.monotonic()
         sync.sync_call_references("CALL")
+        self.assertLess(time.monotonic() - started, 2)
         doc = self.get_doc("Vobiz Call Log", "CALL")
         self.assertEqual(doc.status, "Completed")
         self.assertEqual(doc[sync.TOKEN], token)

@@ -94,7 +94,16 @@ def _update_summaries(doc) -> None:
             continue
         changed = {key: value for key, value in values.items() if current.get(key) != value}
         if changed:
-            frappe.db.set_value(dt, name, changed, update_modified=False)
+            # Do not wait behind an agent save. Recheck under a current read
+            # and let the existing token-based retry handle a busy record.
+            locked = frappe.db.get_value(
+                dt, name, list(changed), as_dict=True, for_update=True, wait=False
+            )
+            if locked is None:
+                continue
+            changed = {key: value for key, value in changed.items() if locked.get(key) != value}
+            if changed:
+                frappe.db.set_value(dt, name, changed, update_modified=False)
 
 
 def _acknowledge(call_log, token):
@@ -112,30 +121,43 @@ def _retry_later(call_log, token, jitter=False):
     frappe.db.commit()
 
 
+def _pending_call(call_log):
+    # Callback histories and recording payloads are unnecessary for locking.
+    row = frappe.db.get_value(
+        "Vobiz Call Log", call_log,
+        ["name", "reference_doctype", "reference_name", "crm_lead", "patient", TOKEN, DUE],
+        as_dict=True,
+    )
+    if not row or not row.get(TOKEN):
+        return None
+    if row.get(DUE) and frappe.utils.get_datetime(row[DUE]) > frappe.utils.now_datetime():
+        return None
+    return row
+
+
 def sync_call_references(call_log: str) -> None:
-    token = None
+    doc = _pending_call(call_log)
+    if not doc:
+        return
+    token = doc[TOKEN]
     old_timeout = frappe.db.sql("SELECT @@SESSION.innodb_lock_wait_timeout")[0][0]
     try:
         # A blocked lead must not occupy a shared worker for the DB's full timeout.
-        frappe.db.sql("SET SESSION innodb_lock_wait_timeout=5")
-        doc = frappe.get_doc("Vobiz Call Log", call_log)
-        token = doc.get(TOKEN)
-        if not token:
-            return
-        due = doc.get(DUE)
-        if due and frappe.utils.get_datetime(due) > frappe.utils.now_datetime():
-            return
+        if old_timeout > 5:
+            frappe.db.sql("SET SESSION innodb_lock_wait_timeout=5")
+        targets = _references(doc)
         with ExitStack() as stack:
-            for dt, name in _references(doc):
+            for dt, name in targets:
                 key = sha256((dt + ":" + name).encode()).hexdigest()
                 stack.enter_context(frappe.cache().lock(
                     "vobiz-reference-sync:" + key, timeout=110, blocking_timeout=0))
             # Drop the pre-lock read snapshot; never acquire a call/mapping row lock.
             frappe.db.rollback()
-            doc = frappe.get_doc("Vobiz Call Log", call_log)
-            token = doc.get(TOKEN)
-            if not token:
+            doc = _pending_call(call_log)
+            if not doc or _references(doc) != targets:
+                # The scheduler will claim the new targets under their own locks.
                 return
+            token = doc[TOKEN]
             _update_summaries(doc)
             # Release ALL lead locks before acknowledging the call's marker.
             # This prevents a lead -> call / call -> lead deadlock.
@@ -145,7 +167,6 @@ def sync_call_references(call_log: str) -> None:
         frappe.db.rollback()
     except Exception as exc:
         expected_contention = isinstance(exc, (LockError, frappe.QueryTimeoutError, frappe.QueryDeadlockError))
-        error = frappe.get_traceback()
         frappe.db.rollback()
         if token:
             try:
@@ -165,9 +186,11 @@ def sync_call_references(call_log: str) -> None:
                 count, _ = pipe.execute()
                 if count != 1 and count % 8:
                     return
+            error = frappe.get_traceback()
             frappe.log_error(title="Vobiz reference sync deferred",
                              message=f"Call: {call_log}\n{error}")
         except Exception:
             pass
     finally:
-        frappe.db.sql("SET SESSION innodb_lock_wait_timeout=%s", (old_timeout,))
+        if old_timeout > 5:
+            frappe.db.sql("SET SESSION innodb_lock_wait_timeout=%s", (old_timeout,))

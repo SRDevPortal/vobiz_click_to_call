@@ -17,6 +17,7 @@ class ReferenceSyncTests(unittest.TestCase):
         self.doc = frappe._dict(name="CALL", reference_doctype="CRM Lead",
             reference_name="LEAD", crm_lead="LEAD", patient=None,
             **{sync.TOKEN: "revision-1", sync.DUE: self.now})
+        self.db.get_value.return_value = self.doc
         self.mock(frappe, "db", self.db)
         self.mock(frappe.utils, "now_datetime", MagicMock(return_value=self.now))
         self.mock(frappe, "get_doc", MagicMock(return_value=self.doc))
@@ -101,6 +102,29 @@ class ReferenceSyncTests(unittest.TestCase):
         sync.recover_pending_reference_syncs()
         self.assertEqual(self.enqueue.call_count, 2)
         self.assertEqual(frappe.get_all.call_args.kwargs["limit_page_length"], 100)
+
+    def test_changed_target_is_left_pending_for_a_fresh_lock(self):
+        other = frappe._dict(self.doc)
+        other.reference_name = other.crm_lead = "OTHER"
+        self.db.get_value.side_effect = [self.doc, other]
+        update = self.mock(sync, "_update_summaries", MagicMock())
+        sync.sync_call_references("CALL")
+        update.assert_not_called()
+        self.db.commit.assert_not_called()
+        frappe.get_doc.assert_not_called()
+        self.assertFalse(any(c.args[0].startswith("UPDATE") for c in self.db.sql.call_args_list))
+
+    def test_unchanged_or_concurrently_updated_summary_is_not_rewritten(self):
+        from vobiz_click_to_call.services import disposition
+        self.db.exists.return_value = True
+        self.mock(frappe, "get_all", MagicMock(return_value=[]))
+        self.mock(disposition, "update_reference_call_metrics",
+                  lambda dt, name, pending: pending.update(count=2))
+        self.db.get_value.side_effect = [{"count": 1}, {"count": 2}]
+        sync._update_summaries(self.doc)
+        self.db.get_value.assert_called_with("CRM Lead", "LEAD", ["count"],
+                                             as_dict=True, for_update=True, wait=False)
+        self.db.set_value.assert_not_called()
 
     def test_old_call_uses_latest_call_for_each_linked_summary(self):
         from vobiz_click_to_call.services import disposition

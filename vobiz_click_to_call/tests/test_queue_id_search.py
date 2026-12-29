@@ -18,6 +18,9 @@ class QueueIdSearchTests(unittest.TestCase):
     def run_search(self, doctype, query, matches):
         calls = []
         def fetch_rows(dt, **kwargs):
+            if "or_filters" in kwargs:
+                calls.extend(kwargs["filters"] + [term] for term in kwargs["or_filters"])
+                return matches if any(term[1] == "name" for term in kwargs["or_filters"]) else []
             calls.append(kwargs["filters"])
             return matches if kwargs["filters"][-1][1] == "name" else []
         result = self.search(fetch_rows, doctype,
@@ -38,6 +41,20 @@ class QueueIdSearchTests(unittest.TestCase):
                 self.assertIn([doctype, "name", "like", query + "%"], calls[0])
                 self.assertTrue(all(call[0] == [doctype, "owner", "=", "agent@example.com"] for call in calls))
                 self.assertFalse(any(call[-1][2] == "in" for call in calls))
+
+    def test_crm_page_uses_one_permission_filtered_fetch(self):
+        from unittest.mock import Mock
+        fetch = Mock(return_value=[])
+        scope = [["CRM Lead", "status", "=", "Fresh"]]
+        self.search(fetch, "CRM Lead", SimpleNamespace(has_field=lambda f: True),
+                    scope, ["name"], "creation desc", 25, "9999999001", 50)
+        fetch.assert_called_once()
+        kwargs = fetch.call_args.kwargs
+        self.assertEqual(kwargs["filters"], scope)
+        self.assertEqual(kwargs["limit_start"], 50)
+        self.assertEqual(kwargs["limit_page_length"], 25)
+        self.assertGreater(len(kwargs["or_filters"]), 1)
+        self.assertTrue(all(term[0] == "CRM Lead" for term in kwargs["or_filters"]))
 
     def test_custom_patient_id_search(self):
         calls = []

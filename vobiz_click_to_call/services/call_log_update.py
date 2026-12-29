@@ -30,7 +30,14 @@ def save_doc_latest(doc, before: dict[str, Any] | None = None, *, ignore_permiss
             for fieldname, old_value in before.items()
             if doc.get(fieldname) != old_value
         }
-        if not changed_values:
+        # A timestamp conflict occurs before before_save consumes the event.
+        # Transfer it to the locked replacement, never copy stale history.
+        flags = getattr(doc, "flags", None) or {}
+        callback = flags.get("_vobiz_callback") if doc.doctype == "Vobiz Call Log" else None
+        if callback:
+            changed_values.pop("raw_callbacks", None)
+            changed_values.pop("raw_payload", None)
+        if not changed_values and not callback:
             return frappe.get_doc(doc.doctype, doc.name, for_update=True)
 
         for _attempt in range(3):
@@ -53,9 +60,16 @@ def save_doc_latest(doc, before: dict[str, Any] | None = None, *, ignore_permiss
                     updates.pop(fieldname, None)
             for fieldname, value in updates.items():
                 latest.set(fieldname, value)
+            if callback:
+                latest.flags._vobiz_callback = callback
             try:
                 latest.save(ignore_permissions=ignore_permissions)
+                if callback and "_vobiz_callback" not in latest.flags:
+                    flags.pop("_vobiz_callback", None)
                 return latest
             except frappe.TimestampMismatchError:
                 continue
+            finally:
+                if callback:
+                    latest.flags.pop("_vobiz_callback", None)
         raise

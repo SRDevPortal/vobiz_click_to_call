@@ -106,7 +106,8 @@ class ConsoleNumberPrivacyTests(unittest.TestCase):
 
     def test_queue_endpoint_projects_after_internal_selection(self):
         static = {"queue_meta": {}, "dispositions": [], "ai_disposition_enabled": False}
-        with patch.object(console, "_agent_context", return_value={}), \
+        with patch.object(console, "available_main_sources", return_value=["Patient"]), \
+             patch.object(console, "_agent_context", return_value={}), \
              patch.object(console, "_agent_queue_source", return_value="Patient"), \
              patch.object(console, "_selected_queue_source", return_value="Patient"), \
              patch.object(console, "_queue_doctype_for_source", return_value="Patient"), \

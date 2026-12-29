@@ -306,6 +306,7 @@ def get_agent_console_data(
         followup_day=followup_day,
         sort_by=sort_by,
         user_filters=filters,
+        allowed_sources=allowed_sources,
         limit_start=limit_start,
     ) if allowed_sources and frappe.utils.cint(include_queue) else []
     return {
@@ -3140,11 +3141,13 @@ def _performance_by_day(rows: list[dict[str, Any]], from_date: str, to_date: str
 
 
 def _active_call() -> dict[str, Any] | None:
-    mapping_name = frappe.db.get_value("Vobiz User Mapping", {"user": frappe.session.user, "enabled": 1}, "name")
-    if not mapping_name:
+    mapping = frappe.db.get_value(
+        "Vobiz User Mapping", {"user": frappe.session.user, "enabled": 1},
+        ["name", "current_call_log", "availability_status"], as_dict=True,
+    )
+    if not mapping:
         return None
-
-    mapping = frappe.get_doc("Vobiz User Mapping", mapping_name)
+    mapping_name = mapping["name"]
     call_log = mapping.get("current_call_log")
     if not call_log or not frappe.db.exists("Vobiz Call Log", call_log):
         return {
@@ -3320,8 +3323,10 @@ def _lead_queue(
     sort_by: str | None = None,
     user_filters: str | list | None = None,
     limit_start: int = 0,
+    allowed_sources: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    allowed_sources = available_main_sources()
+    if allowed_sources is None:
+        allowed_sources = available_main_sources()
     queue_source = queue_source or (allowed_sources[0] if allowed_sources else None)
     if queue_source not in allowed_sources:
         return []
@@ -3612,7 +3617,7 @@ def _queue_search_rows(
     query: str,
     limit_start: int = 0,
 ) -> list[Any]:
-    """Search indexed fields separately to avoid a multi-column wildcard scan."""
+    """Use one permission-aware CRM search and separate lookups for other queues."""
     query = str(query or "").strip()[:140]
     digits = "".join(ch for ch in query if ch.isdigit())
     # Document IDs may contain many digits; always search the document name.
@@ -3646,6 +3651,19 @@ def _queue_search_rows(
         for fieldname in ("lead_name", "patient_name", "customer_name", "company_name", "subject"):
             if fieldname == "name" or meta.has_field(fieldname):
                 searches.append((fieldname, "like", f"{query}%"))
+
+    if doctype == "CRM Lead":
+        # One get_list call loads the user's shares and permission conditions
+        # once. Keep the queue filters outside the OR group for every match.
+        return fetch_rows(
+            doctype,
+            filters=list(filters),
+            or_filters=[[doctype, field, op, value] for field, op, value in searches],
+            fields=fields,
+            order_by=order_by,
+            limit_start=limit_start,
+            limit_page_length=limit,
+        )
 
     fetch_limit = max(1, limit_start + limit)
     results = []
