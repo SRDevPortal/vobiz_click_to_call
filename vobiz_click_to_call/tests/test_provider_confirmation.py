@@ -113,7 +113,7 @@ class ProviderConfirmationTests(unittest.TestCase):
                 if provider_error:
                     raise provider_error
             with patch.object(frappe, "db", db), patch.object(frappe, "session", frappe._dict(user=doc.user)), \
-                    patch.object(frappe.local, "flags", frappe._dict(in_test=False), create=True), \
+                    patch.object(frappe.local, "flags", frappe._dict(in_test=False), create=not hasattr(frappe.local, "flags")), \
                     patch.object(frappe, "get_doc", return_value=doc), patch.object(frappe, "get_roles", return_value=[]), \
                     patch.object(call, "log_vobiz_event"), patch.object(call, "snapshot_doc", return_value={}), \
                     patch.object(call, "save_doc_latest", side_effect=lambda d, before: d), \

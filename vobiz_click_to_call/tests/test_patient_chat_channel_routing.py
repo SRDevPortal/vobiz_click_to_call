@@ -209,9 +209,12 @@ class TestExistingWhatsAppChatRouting(unittest.TestCase):
             console._ensure_whatsapp_conversation_read("LATEST-CHAT")
 
     def test_templates_are_loaded_from_existing_conversation_account(self):
-        with patch("wa_chat_hub.api.runtime.get_interakt_templates", return_value={"result": {"templates": []}}) as templates:
+        with patch("wa_chat_hub.api.runtime.get_interakt_templates", return_value={"result": {"templates": []}}) as templates, patch(
+            "wa_chat_hub.interakt.template_autofill.add_suggestions", return_value=[],
+        ) as suggestions:
             result = console.get_whatsapp_templates("LATEST-CHAT", reference_doctype="CRM Lead", reference_name="REFERENCE")
             self.assertTrue(result["success"])
+            suggestions.assert_called_once_with([], "LATEST-CHAT")
             templates.assert_called_once_with(channel_account="EXISTING-ACCOUNT", force_refresh=0)
 
     def test_template_and_followup_stay_on_existing_chat(self):
@@ -221,7 +224,7 @@ class TestExistingWhatsAppChatRouting(unittest.TestCase):
             ) as template, patch(
                 "wa_chat_hub.outbound.send_outbound_message", return_value={"sent": True},
             ) as reply, patch(
-                "wa_chat_hub.interakt.templates_api.resolve_approved_template",
+                "wa_chat_hub.interakt.template_selection.resolve_chat_template",
                 side_effect=lambda account, payload: payload,
             ) as resolve_template, patch.object(services, "append_message", return_value={}) as append:
                 result = console.send_whatsapp_template(

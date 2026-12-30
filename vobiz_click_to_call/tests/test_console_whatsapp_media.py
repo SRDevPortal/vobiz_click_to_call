@@ -63,7 +63,7 @@ class TestConsoleWhatsAppMedia(TestCase):
 
     def _template_mocks(self):
         self.stack.enter_context(patch(
-            "wa_chat_hub.interakt.templates_api.fetch_approved_templates",
+            "wa_chat_hub.interakt.template_selection.get_chat_templates",
             return_value=[{
                 "name": "welcome_image", "language_code": "en", "body_variable_count": 0,
                 "header_format": "IMAGE", "header_media_url": "https://media.example/approved.png",

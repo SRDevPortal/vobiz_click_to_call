@@ -47,10 +47,14 @@ def recover_pending_cancellations():
     # Cancellation intent lives in response_json and must survive those updates.
     cache = frappe.cache()
     cursor = cache.get_value("vctc:cancel-cursor") or ""
-    rows = frappe.get_all("Vobiz Call Log",
-        filters={"name": [">", cursor], "status": ["not in", sorted(TERMINAL)]},
-        fields=["name", "status", "response_json", "call_uuid", "a_leg_uuid", "b_leg_uuid"],
-        order_by="name asc", limit_page_length=100)
+    from vobiz_click_to_call.services import scan_indexes
+    if scan_indexes.ready("idx_vctc_cancel_v1"):
+        rows = scan_indexes.open_calls(cursor)
+    else:
+        rows = frappe.get_all("Vobiz Call Log",
+            filters={"name": [">", cursor], "status": ["not in", sorted(TERMINAL)]},
+            fields=["name", "status", "response_json", "call_uuid", "a_leg_uuid", "b_leg_uuid"],
+            order_by="name asc", limit_page_length=100)
     cache.set_value("vctc:cancel-cursor", rows[-1].name if len(rows) == 100 else "",
                     expires_in_sec=3600)
     for doc in rows:

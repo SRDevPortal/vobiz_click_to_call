@@ -378,7 +378,7 @@ class TestAgentConsoleAutoDial(unittest.TestCase):
 
         self.assertIn("primary_action: () => this.handle_workdesk_primary_action(row)", open_dialog_source)
         self.assertIn("this.cancel_call_log(call.name, row)", primary_source)
-        self.assertIn("this.start_call_for_row(row)", primary_source)
+        self.assertIn("this.start_call_for_row(row, row.selected_phone_choice || null)", primary_source)
         self.assertIn("matching_active_call(row)", update_source)
         self.assertIn("Stop Call", update_source)
         self.assertIn("Start Call", update_source)
@@ -393,7 +393,8 @@ class TestAgentConsoleAutoDial(unittest.TestCase):
         call_api = (Path(__file__).resolve().parents[1] / "api" / "call.py").read_text(encoding="utf-8")
         chooser = self.method_source("select_patient_phone", "toggle_auto_dial")
 
-        self.assertIn('(("mobile", _("Mobile Number")), ("phone", _("Contact Number")))', call_api)
+        self.assertIn('((mobile_field, _("Mobile Number")), ("phone", _("Phone Number")))', call_api)
+        self.assertIn('_primary_phone_candidates(doc, default_country_code, "mobile")', call_api)
         self.assertIn("def get_patient_phone_choices(patient: str)", call_api)
         self.assertIn("if (row.doctype === 'Patient' && !patientPhone)", self.source)
         self.assertIn("Select Patient Number", chooser)

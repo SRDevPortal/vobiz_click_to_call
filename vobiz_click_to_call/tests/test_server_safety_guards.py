@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import unittest
 
 from vobiz_click_to_call import hooks as app_hooks
@@ -68,9 +69,10 @@ class TestServerSafetyGuards(unittest.TestCase):
         inbound = INBOUND.read_text(encoding="utf-8")
 
         self.assertEqual(webhook.count("@frappe.whitelist(allow_guest=True,"), 9)
-        self.assertEqual(webhook.count("@rate_limit(limit=300, seconds=60)"), 9)
+        protected = re.compile(r'@frappe\.whitelist\(allow_guest=True,.*\n@callback_rate_limit\("(?:answer|event|hangup)"\)')
+        self.assertEqual(len(protected.findall(webhook)), 9)
         self.assertEqual(inbound.count("@frappe.whitelist(allow_guest=True,"), 3)
-        self.assertEqual(inbound.count("@rate_limit(limit=300, seconds=60)"), 3)
+        self.assertEqual(len(protected.findall(inbound)), 3)
         self.assertIn("if not expected:\n        return False", webhook)
         self.assertIn("if not expected_token:\n        return False", inbound)
         self.assertIn("if not settings.enabled:", inbound)
@@ -98,7 +100,7 @@ class TestServerSafetyGuards(unittest.TestCase):
         self.assertIn("statusPollInFlight", click_to_call)
         self.assertIn("sync_provider: 0", agent_console)
         self.assertIn("this.load_in_flight", agent_console)
-        self.assertIn('route[0] !== "vobiz-agent-console"', availability)
+        self.assertIn('currentRoute()[0] === "vobiz-agent-console") {\n            stopActivityTracking(false);\n            return;', availability)
 
     def test_read_timeout_is_confirmation_pending_without_automatic_retry(self):
         call_api = CALL.read_text(encoding="utf-8")

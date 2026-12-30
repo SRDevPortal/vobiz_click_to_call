@@ -11,8 +11,8 @@ from vobiz_click_to_call.api import call, console, inbound
 class ConsoleNumberPrivacyTests(unittest.TestCase):
     def setUp(self):
         for item in [
-            patch.object(frappe.local, "flags", frappe._dict(in_test=True), create=True),
-            patch.object(frappe.local, "site", "test.local", create=True),
+            patch.object(frappe.local, "flags", frappe._dict(in_test=True), create=not hasattr(frappe.local, "flags")),
+            patch.object(frappe.local, "site", "test.local", create=not hasattr(frappe.local, "site")),
             patch.object(frappe, "session", frappe._dict(user="agent")),
             patch.object(frappe, "conf", {"privacy_shield_desk_enabled": True, "encryption_key": "test-only-secret"}),
             patch.object(frappe, "get_installed_apps", return_value=["privacy_shield"]),
@@ -254,7 +254,7 @@ class ConsoleNumberPrivacyTests(unittest.TestCase):
         encounter = frappe._dict(name="ENC-1", sr_notes="Phone: 2025550199")
         meta = MagicMock()
         meta.has_field.side_effect = lambda field: field == "patient"
-        with patch.object(frappe.local, "db", MagicMock(), create=True) as db, \
+        with patch.object(frappe.local, "db", MagicMock(), create=not hasattr(frappe.local, "db")) as db, \
              patch.object(frappe, "get_meta", return_value=meta), \
              patch.object(console, "_existing_fields", side_effect=lambda meta, fields: list(fields)), \
              patch.object(frappe, "get_all", return_value=[encounter]):

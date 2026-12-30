@@ -41,7 +41,7 @@ class TestWorkdeskPhoneChoices(unittest.TestCase):
             patch.object(number_privacy, "restricted", return_value=True),
             patch.object(frappe, "conf", {"encryption_key": "test-only-key"}),
             patch.object(frappe, "session", frappe._dict(user="agent")),
-            patch.object(frappe.local, "site", "test.local", create=True),
+            patch.object(frappe.local, "site", "test.local", create=not hasattr(frappe.local, "site")),
         ):
             choices = call.get_workdesk_phone_choices(doc)
             self.assertNotIn(values["mobile_no"], str(choices))

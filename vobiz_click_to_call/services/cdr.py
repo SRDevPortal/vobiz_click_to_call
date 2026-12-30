@@ -116,16 +116,20 @@ def enqueue_recent_cdr_sync(limit: int = 100, batch_size: int = CDR_BATCH_SIZE) 
 
 def _queue_due_cdr_batches(limit: int, batch_size: int) -> dict:
     from vobiz_click_to_call.services.recovery_policy import due
-    filters = {"cdr_sync_status": ["in", ["", "Not Synced", "Not Found", "Failed"]],
-               "status": ["in", TERMINAL_STATUSES],
-               "creation": ["<", frappe.utils.add_to_date(frappe.utils.now_datetime(), seconds=-60)]}
-    provider_ids = [[field, "is", "set"] for field in CDR_PROVIDER_ID_FIELDS]
+    from vobiz_click_to_call.services import scan_indexes
+
+    cutoff = frappe.utils.add_to_date(frappe.utils.now_datetime(), seconds=-60)
     # Reserve at least half the work for older/least-recently-attempted records.
-    # New traffic must not permanently hide the existing backlog.
-    recent = frappe.get_all("Vobiz Call Log", filters=filters, or_filters=provider_ids,
-                            fields=["name"], order_by="creation desc", limit=max(1, limit // 2))
-    backlog = frappe.get_all("Vobiz Call Log", filters=filters, or_filters=provider_ids,
-                             fields=["name"], order_by="cdr_synced_at asc, creation asc", limit=limit)
+    if scan_indexes.ready("idx_vctc_recent_v1", "idx_vctc_backlog_v1"):
+        recent, backlog = scan_indexes.cdr_candidates(cutoff, limit)
+    else:
+        filters = {"cdr_sync_status": ["in", ["", "Not Synced", "Not Found", "Failed"]],
+                   "status": ["in", TERMINAL_STATUSES], "creation": ["<", cutoff]}
+        provider_ids = [[field, "is", "set"] for field in CDR_PROVIDER_ID_FIELDS]
+        recent = frappe.get_all("Vobiz Call Log", filters=filters, or_filters=provider_ids,
+                                fields=["name"], order_by="creation desc", limit=max(1, limit // 2))
+        backlog = frappe.get_all("Vobiz Call Log", filters=filters, or_filters=provider_ids,
+                                 fields=["name"], order_by="cdr_synced_at asc, creation asc", limit=limit)
     names = []
     for name in dict.fromkeys(row.name for row in recent + backlog):
         if due(name, "cdr"):
